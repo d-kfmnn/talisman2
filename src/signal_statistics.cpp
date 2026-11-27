@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdarg>
@@ -95,25 +96,81 @@ SignalGuard::~SignalGuard() {
   reset_all_signal_handlers();
 }
 
+// Installs catch_signal for 'sig' and returns the original handler. Signals
+// that are ignored (e.g. SIGINT for background jobs of non-interactive shells)
+// stay ignored, otherwise catch_signal would re-raise into SIG_IGN, i.e. print
+// "raising signal again" and then continue running.
+static __sighandler_t
+catch_unless_ignored(int sig) {
+  struct sigaction current;
+  if(sigaction(sig, nullptr, &current) == 0 && current.sa_handler == SIG_IGN)
+    return SIG_IGN;
+  return std::signal(sig, SignalGuard::catch_signal);
+}
+
 // Install handlers and save originals:
 void
 SignalGuard::install() {
-  original_SIGINT = std::signal(SIGINT, catch_signal);
-  original_SIGSEGV = std::signal(SIGSEGV, catch_signal);
-  original_SIGABRT = std::signal(SIGABRT, catch_signal);
-  original_SIGTERM = std::signal(SIGTERM, catch_signal);
+  original_SIGINT = catch_unless_ignored(SIGINT);
+  original_SIGSEGV = catch_unless_ignored(SIGSEGV);
+  original_SIGABRT = catch_unless_ignored(SIGABRT);
+  original_SIGTERM = catch_unless_ignored(SIGTERM);
 }
 
-// Signal handler function:
+// Writes 's' to stderr with write(2) only, see catch_signal.
+static void
+write_stderr(const char* s) {
+  size_t len = std::strlen(s);
+  while(len > 0) {
+    ssize_t n = ::write(STDERR_FILENO, s, len);
+    if(n < 0) {
+      if(errno == EINTR)
+        continue;
+      return;
+    }
+    s += n;
+    len -= static_cast<size_t>(n);
+  }
+}
+
+// Writes the non-negative integer 'i' to stderr, see catch_signal.
+static void
+write_stderr_int(int i) {
+  char buf[16];
+  char* p = buf + sizeof buf;
+  *--p = '\0';
+  unsigned u = i < 0 ? 0u : static_cast<unsigned>(i);
+  do {
+    *--p = static_cast<char>('0' + u % 10);
+    u /= 10;
+  } while(u && p > buf);
+  write_stderr(p);
+}
+
+// Signal handler function.
+//
+// Only async-signal-safe functions may be used here, since the signal can
+// interrupt any code. In particular std::cerr (which is tied to std::cout),
+// printf and fflush must not be used: if the signal interrupts a thread inside
+// a write to stdout, that thread holds the stdout lock and the handler waits
+// for it forever (this happened with the previous std::cerr / fflush version,
+// e.g. 'timeout' on a run with high verbosity never terminated). Output still
+// buffered in stdout is lost, but msg() flushes after each message anyway.
 void
 SignalGuard::catch_signal(int sig) {
-  std::cerr << "c\nc caught signal '" << signal_name(sig) << "' (" << sig
-            << ")\nc\n";
-  std::cerr << "c\nc raising signal '" << signal_name(sig) << "' (" << sig
-            << ") again\n";
+  int saved_errno = errno;
+  const char* name = signal_name(sig);
+  write_stderr("c\nc caught signal '");
+  write_stderr(name);
+  write_stderr("' (");
+  write_stderr_int(sig);
+  write_stderr(")\nc\nc\nc raising signal '");
+  write_stderr(name);
+  write_stderr("' (");
+  write_stderr_int(sig);
+  write_stderr(") again\n");
   reset_all_signal_handlers();
-  std::fflush(stdout);
-  std::fflush(stderr);
+  errno = saved_errno;
   std::raise(sig);// re-raise to default handler
 }
 
