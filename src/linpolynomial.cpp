@@ -37,7 +37,7 @@ LinPolynomial::LinPolynomial(std::vector<int32_t> coeffs,
                              std::vector<Gate*> gates,
                              bool raw) {
   if(coeffs.size() != gates.size()) {
-    die(100, "Coeffs and gates must have the same size");
+    die(31, "Coeffs and gates must have the same size");
     return;
   }
 
@@ -45,7 +45,7 @@ LinPolynomial::LinPolynomial(std::vector<int32_t> coeffs,
   for(size_t i = 0; i < gates.size(); ++i) {
     for(size_t j = i + 1; j < gates.size(); ++j) {
       if(gates[i] == gates[j]) {
-        die(100, "Gates must be distinct");
+        die(31, "Gates must be distinct");
       }
     }
   }
@@ -242,7 +242,7 @@ LinPolynomial::check_coeffs(bool remove) {
       if(std::any_of(two_pow_NN_imgs.begin(),
                      two_pow_NN_imgs.end(),
                      [&term](const CoeffVec& v) { return term.second == v; }))
-        die(101, "spec coeff equals 2^NN modulo all primes for some gate");
+        die(32, "spec coeff equals 2^NN modulo all primes for some gate");
   } else {
     std::vector<Gate*> to_erase;
     for(const auto& term : multimod_terms) {

@@ -422,7 +422,8 @@ Polynomial::reduce_by(const Polynomial& p2) {
   if(!p2.multimod_terms.empty()) {
     return reduce_by_multimod(p2);
   } else {
-    die(1, "Polynomial::reduce_by: p2 is empty");
+    // not 1, which is the exit code for 'not verified'
+    die(9, "Polynomial::reduce_by: p2 is empty");
   }
 }
 

@@ -68,9 +68,9 @@ class LinPolynomial {
 
   static void set_modulus(int32_t p_, int32_t c_ = 0) {
     if(p_ < 0)
-      die(100, "Modulus must be positive");
+      die(30, "Modulus must be positive");
     if(c_ != 0 && c_ != 1)
-      die(100, "c must be 0 or 1 for Mersenne prime");
+      die(30, "c must be 0 or 1 for Mersenne prime");
     p = p_;
     c = c_;
     // Precompute 2^NN modulo the chosen modulus and cache it

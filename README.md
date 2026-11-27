@@ -164,6 +164,23 @@ Notes
 
 - Adders are detected by TalisMan itself, ABC is no longer needed.
 - If unexpected behaviour occurs, delete the build directory and rebuild.
+- -mult-spec only supports multipliers whose operands have the same
+  width. The operands are determined by simulation, other shapes
+  (e.g. 16x12) are rejected with exit code 27.
+
+------------------------------------------------------------
+Exit Code
+------------------------------------------------------------
+
+    0      verified (Guess and Prove succeeded)
+    1      not verified (Guess and Prove failed)
+    other  error (wrong arguments, parsing error, ...), see the message
+    27     -mult-spec: operands of different width (e.g. a 16x12
+           multiplier), not supported
+
+On SIGINT, SIGTERM, SIGSEGV and SIGABRT a message is printed and
+TalisMan is terminated by that signal (the shell reports 128 + signal
+number, e.g. 130 for SIGINT and 143 for SIGTERM).
 
 
 

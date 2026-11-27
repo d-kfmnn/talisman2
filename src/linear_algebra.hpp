@@ -166,7 +166,7 @@ class bit_matrix {
 
   void inline set_batch_col(int i, int j, sample_t s) {
     if(i % 64 != 0)
-      die(4, "Expect divisbility by 64");
+      die(64, "Expect divisibility by 64");
     entries[j * stride + (i / 64)] = s;
   }
 
