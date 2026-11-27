@@ -542,8 +542,12 @@ reduce_by_correct_guesses(LinPolynomial& tmp,
 }
 
 /*-------------------------------------------------------------------------*/
+// 'keep_depth_tried' has to be reset by the caller for each new leading gate.
 bool
-increase_subcircuit_or_fail(int& sc_depth, Gate* leading, Subcircuit& sc) {
+increase_subcircuit_or_fail(int& sc_depth,
+                            Gate* leading,
+                            Subcircuit& sc,
+                            bool& keep_depth_tried) {
   if(verbose > 0) {
     msg("Trying to increase subcircuit depth from %d for leading gate %s "
         "(level=%d, dist=%d)",
@@ -564,8 +568,13 @@ increase_subcircuit_or_fail(int& sc_depth, Gate* leading, Subcircuit& sc) {
   // subcircuit is smaller than the gate's level. This allows including
   // nodes from one smaller COI as an alternative root while preserving
   // the distance/level budget.
-  if(sc_depth >= (int)leading->get_dist()) {
+  // This is tried at most once per leading gate: nothing changes between
+  // the attempts, hence repeating it extracts the same subcircuit again and
+  // never terminates (e.g. for a faulty AND of two inputs in COI 0, where
+  // there is no smaller COI to expand to).
+  if(sc_depth >= (int)leading->get_dist() && !keep_depth_tried) {
     if(sc.nodes.size() < static_cast<size_t>(leading->get_level()) - NN) {
+      keep_depth_tried = true;
       if(verbose > 0) {
         msg("increase_subcircuit_or_fail: keeping depth=%d and allowing "
             "neighbor-COI expansion for %s",
@@ -828,6 +837,7 @@ guess_and_prove(LinPolynomial& poly, int sc_depth_init) {
 
   Gate* tmp_leading = nullptr;
   bool new_leading = false;
+  bool keep_depth_tried = false;
 
   if(reduction_strategy >= 2) {
     auto nonlin_start = std::chrono::high_resolution_clock::now();
@@ -866,6 +876,7 @@ guess_and_prove(LinPolynomial& poly, int sc_depth_init) {
       new_leading = true;
       tmp_leading = leading;
       sc_depth = sc_depth_init;
+      keep_depth_tried = false;
     } else {
       new_leading = false;
     }
@@ -907,7 +918,8 @@ guess_and_prove(LinPolynomial& poly, int sc_depth_init) {
     // Phase 4: get linear polynomials
     if(!linear_rewriting) {
       if(sc_depth < 5 or reduction_strategy == 1) {
-        if(increase_subcircuit_or_fail(sc_depth, leading, sc))
+        if(increase_subcircuit_or_fail(
+             sc_depth, leading, sc, keep_depth_tried))
           continue;// Successfully increased, try again with larger subcircuit
       }
 
