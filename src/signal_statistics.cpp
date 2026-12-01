@@ -254,8 +254,14 @@ die(int error_code, const char* fmt, ...) {
 
   std::cerr << '\n';
   std::cout << RESET << '\n';// Reset color after printing
-  std::fflush(stderr);
-  std::exit(error_code);
+  std::cout.flush();
+  std::fflush(nullptr);// all output streams
+  // Not std::exit: die() is also called from tasks on the thread pool (the
+  // parallel certification of GUESS axioms, see lpac.cpp). std::exit would
+  // run the destructor of the global pool, which waits for all tasks to
+  // finish -- including the one calling die(), so it hangs forever. The
+  // output is flushed above, and nothing else needs to be cleaned up.
+  std::_Exit(error_code);
 }
 
 // ------------------------------------------------------------------
