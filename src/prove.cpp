@@ -16,6 +16,7 @@
 #include <unordered_map>
 
 #include "linpoly_cache.hpp"
+#include "lpac.hpp"
 #include "pblib/pb2cnf.h"
 #include "thread_pool.hpp"
 #include <iostream>
@@ -264,6 +265,11 @@ struct LinpolyCheckResult {
   LinPolynomial poly;
   size_t poly_idx;
   bool success;
+  // The subcircuit the poly was checked against -- kept around (cheap: two
+  // vector<Gate*>) so a successful check can be handed to
+  // lpac_axiom_for_guess/certify_guess_axiom serially below, after the
+  // parallel task (and its own on-stack Subcircuit) has finished.
+  Subcircuit sc;
 };
 
 bool
@@ -340,6 +346,7 @@ check_linpoly_cache(int sc_depth, int prime, std::vector<int> factors) {
 
       // Build subcircuit
       Subcircuit sc = get_subcircuit(lead, sc_depth, 1);
+      r.sc = sc;
 
       // Create solver and encode
       CaDiCaL::Solver* solver = new CaDiCaL::Solver;
@@ -372,7 +379,7 @@ check_linpoly_cache(int sc_depth, int prime, std::vector<int> factors) {
 
   // Process results: attach successful polynomials to gates
   // This must be done serially to avoid race conditions on gate modification
-  for(const auto& r : results) {
+  for(auto& r : results) {
     if(r.success) {
       if(verbose >= 1)
         std::cout << "[linpoly_check] OK for gate " << r.gate->get_var_name()
@@ -380,7 +387,10 @@ check_linpoly_cache(int sc_depth, int prime, std::vector<int> factors) {
 
       // Attach verified polynomial to the gate
       Gate* ng = const_cast<Gate*>(r.gate);
-      ng->set_gatepoly(r.poly);
+      LinPolynomial poly_to_store = r.poly;
+      if(certify && poly_to_store.get_idx() < 0)
+        poly_to_store.set_idx(lpac_axiom_for_guess(ng, poly_to_store, r.sc));
+      ng->set_gatepoly(poly_to_store);
     } else {
       Gate* lead = r.poly.get_leading_term().first;
       if(verbose >= 1)

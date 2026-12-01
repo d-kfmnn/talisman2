@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -49,10 +50,19 @@ struct MonomialHash {
 };
 
 class Polynomial {
+  private:
+  // LPAC certificate index of this polynomial (an axiom or an accumulator
+  // step's conclusion), or -1 if none has been assigned. Only meaningful
+  // when certifying (see lpac.hpp).
+  int idx = -1;
+
   public:
   using MultimodTermMap = std::map<Monomial, CoeffVec>;
 
   MultimodTermMap multimod_terms;
+
+  int get_idx() const { return idx; }
+  void set_idx(int i) { idx = i; }
 
   Polynomial() = default;
   explicit Polynomial(Gate* gate);
@@ -86,7 +96,11 @@ class Polynomial {
   void print() const;
   void print_multimod() const;
 
-  bool check_leading_coeff();
+  // Drops the leading term when its coefficient is k*2^NN for some k in
+  // [-1024,1024]. Returns the matched k (signed) when a term was dropped,
+  // or std::nullopt otherwise -- the caller needs k to cite the modulus
+  // axiom in a certificate (see lpac.hpp's lpac_mod_rule).
+  std::optional<int> check_leading_coeff();
   // Check if any coefficient equals 2^NN modulo all primes
   void check_coeffs(bool remove = false);
 

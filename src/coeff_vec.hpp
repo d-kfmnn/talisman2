@@ -12,6 +12,9 @@
 #include <iostream>
 #include <vector>
 
+#include <flint/fmpz.h>
+#include <flint/fmpz_vec.h>
+#include <gmpxx.h>
 #include <nmod.h>
 
 namespace talisman {
@@ -129,6 +132,34 @@ class CoeffVec {
     for(size_t i = 0; i < moduli.size(); i++)
       res.entries[i] = nmod_mul(entries[i], c, moduli[i]);
     return res;
+  }
+
+  // Reconstructs the unique integer in (-P/2, P/2], P = product(PRIMES),
+  // congruent to entries[i] mod PRIMES[i] for every i. Relies on the same
+  // "no coefficient exceeds P/2" bound TalisMan's multimodular arithmetic
+  // already assumes elsewhere (e.g. minimize_coeffs).
+  mpz_class to_mpz() const {
+    slong len = static_cast<slong>(entries.size());
+    fmpz* mods = _fmpz_vec_init(len);
+    fmpz* vals = _fmpz_vec_init(len);
+    for(slong i = 0; i < len; i++) {
+      fmpz_set_si(mods + i, PRIMES[i]);
+      fmpz_set_si(vals + i, entries[i]);
+    }
+    fmpz_t result;
+    fmpz_init(result);
+    fmpz_multi_CRT(result, mods, vals, len, /*sign=*/1);
+
+    mpz_t gmp_result;
+    mpz_init(gmp_result);
+    fmpz_get_mpz(gmp_result, result);
+    mpz_class out(gmp_result);
+
+    mpz_clear(gmp_result);
+    fmpz_clear(result);
+    _fmpz_vec_clear(mods, len);
+    _fmpz_vec_clear(vals, len);
+    return out;
   }
 };
 

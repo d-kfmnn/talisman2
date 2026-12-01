@@ -12,6 +12,7 @@
 #define TALISMAN_SRC_LINPOLYNOMIAL_H_
 /*------------------------------------------------------------------------*/
 #include <map>
+#include <optional>
 #include <vector>
 
 #include "aig.hpp"
@@ -56,9 +57,17 @@ class LinPolynomial {
 
   int32_t mod(int64_t value) const;
 
+  // LPAC certificate index of this polynomial (an axiom or an accumulator
+  // step's conclusion), or -1 if none has been assigned. Only meaningful
+  // when certifying (see lpac.hpp).
+  int idx = -1;
+
   public:
   bool multimod = false;
   std::map<Gate*, CoeffVec, GateLevelComparator> multimod_terms;
+
+  int get_idx() const { return idx; }
+  void set_idx(int i) { idx = i; }
 
   LinPolynomial();
   LinPolynomial(std::vector<int32_t> coeffs,
@@ -114,7 +123,11 @@ class LinPolynomial {
   void print() const;
   void print_multimod() const;
 
-  bool check_leading_coeff();
+  // Drops the leading term when its coefficient is k*2^NN for some k in
+  // [-1024,1024]. Returns the matched k (signed) when a term was dropped,
+  // or std::nullopt otherwise -- the caller needs k to cite the modulus
+  // axiom in a certificate (see lpac.hpp's lpac_mod_rule).
+  std::optional<int> check_leading_coeff();
   void check_coeffs(bool remove = false);
 
   void add_term(Gate* gate, int64_t coeff);

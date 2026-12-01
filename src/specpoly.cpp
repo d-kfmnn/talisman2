@@ -25,7 +25,7 @@ namespace talisman {
 // FLINT's `nmod_2_pow_ui` via our wrapper `flint_nmod_2_pow_ui` so the two
 // implementations can be compared.
 LinPolynomial
-gen_mult_spec_poly() {
+gen_mult_spec_poly(std::vector<unsigned>* pp_lits_out) {
   LinPolynomial spec_poly;
 
   // Add terms for the main gates (outputs)
@@ -65,6 +65,9 @@ gen_mult_spec_poly() {
 
       CoeffVec coeff(i + j, -1);
       spec_poly.add_term(use, coeff);
+
+      if(pp_lits_out)
+        pp_lits_out->push_back(use->get_var());
     }
   }
 

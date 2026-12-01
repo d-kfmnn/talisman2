@@ -18,6 +18,7 @@
 
 #include "aig.hpp"
 #include "fast_mod.hpp"
+#include "lpac.hpp"
 #include "signal_statistics.hpp"
 
 using namespace talisman;
@@ -217,20 +218,24 @@ init_two_pow_NN_imgs() {
   }
 }
 /*------------------------------------------------------------------------*/
-bool
+std::optional<int>
 LinPolynomial::check_leading_coeff() {
 
   auto lc = multimod_terms.begin()->second;
 
-  if(std::any_of(two_pow_NN_imgs.begin(),
-                 two_pow_NN_imgs.end(),
-                 [&lc](const CoeffVec& v) { return lc == v; })) {
-
-    multimod_terms.erase(multimod_terms.begin());
-    terms.erase(terms.begin());
-    return true;
+  for(size_t i = 0; i < two_pow_NN_imgs.size(); i++) {
+    if(lc == two_pow_NN_imgs[i]) {
+      // two_pow_NN_imgs is laid out in (k, -k) pairs for k = 1, 2, ...:
+      // index 0 = +2^NN, 1 = -2^NN, 2 = +2*2^NN, 3 = -2*2^NN, ...
+      int k = static_cast<int>(i / 2) + 1;
+      if(i % 2 == 1)
+        k = -k;
+      multimod_terms.erase(multimod_terms.begin());
+      terms.erase(terms.begin());
+      return k;
+    }
   }
-  return false;
+  return std::nullopt;
 }
 /*------------------------------------------------------------------------*/
 
@@ -578,6 +583,17 @@ LinPolynomial::reduce_by(const LinPolynomial& other) {
     other_coeff.set_constant(other_lead.second);
 
   CoeffVec multiplier = my_coeff.negdiv(other_coeff);
+
+  if(certify) {
+    if(other.get_idx() < 0)
+      die(1, "LinPolynomial::reduce_by: certifying but reducer has no LPAC index");
+    Polynomial other_poly = Polynomial::from_linpoly(other);
+    // this_after = this_before + multiplier*other (addmul_term below), i.e.
+    // this_after = this_before - (-multiplier)*other -- the accumulator
+    // must grow by the same thing tmp loses, which is -multiplier*other,
+    // not multiplier*other.
+    lpac_accumulate_scalar(other.get_idx(), other_poly, multiplier.negate());
+  }
 
   if(other.multimod) {
     for(const auto& term : other.multimod_terms) {

@@ -19,8 +19,11 @@
 #include <sstream>
 #include <limits>
 
+#include <flint/fmpq.h>
+
 #include "linpoly_cache.hpp"
 #include "linpolynomial.hpp"
+#include "lpac.hpp"
 #include "polynomial.hpp"
 #include "subcircuit.hpp"
 #include "thread_pool.hpp"
@@ -172,6 +175,8 @@ try_eliminate_linear_output(Gate* g, LinPolynomial& tmp) {
     out.print();
   }
 
+  if(certify)
+    out.set_idx(lpac_axiom_for_gate(g));
 
   tmp.reduce_by(out);
 
@@ -270,6 +275,143 @@ prove_and_repair_guesses(Subcircuit& sc,
 std::unordered_map<Gate*, std::vector<LinPolynomial>> poly_map;
 std::vector<LinPolynomial> out;
 
+// Reduces the guesses one prime proved for a subcircuit against each other
+// and makes them monic: each then has coefficient 1 at its leading gate and
+// 0 at the leading gate of every other one. The primes start from the same
+// samples, but their repair loops, randomized_rref and sparsify can pick
+// different elements of the same space of relations -- for a pair of
+// one-hot groups, a*(S1 - 1) + b*(S2 - 1) with a different a/b per prime.
+// Each is correct modulo its prime, but their CRT combination is no small
+// integer relation, so an integer certificate cannot use it. The reduced
+// form is unique, and so the same rational relation at every prime that
+// found the same relations.
+static void
+reduce_guesses(std::vector<LinPolynomial>& guesses, int64_t q) {
+  using Row = std::map<Gate*, int64_t, GateLevelComparator>;
+  auto modq = [q](int64_t x) {
+    x %= q;
+    return x < 0 ? x + q : x;
+  };
+  auto inv = [q](int64_t a) {// a^(q-2) mod q
+    int64_t r = 1, e = q - 2;
+    for(a %= q; e; e >>= 1, a = a * a % q)
+      if(e & 1)
+        r = r * a % q;
+    return r;
+  };
+
+  std::vector<Row> rows;
+  for(const auto& g : guesses) {
+    Row r;
+    for(const auto& [gate, c] : g.get_terms())
+      if(modq(c))
+        r[gate] = modq(c);
+    if(r.empty() || !r.begin()->first)
+      return;
+    rows.push_back(std::move(r));
+  }
+  std::map<Gate*, size_t, GateLevelComparator> lead;// highest level first
+  for(size_t i = 0; i < rows.size(); i++)
+    lead[rows[i].begin()->first] = i;
+  if(lead.size() != rows.size())
+    return;
+
+  for(auto& r : rows) {
+    int64_t f = inv(r.begin()->second);
+    for(auto& [gate, c] : r)
+      c = c * f % q;
+  }
+  // From the highest leading gate down: subtracting row j only brings in
+  // gates below row j's leading gate, which are handled later.
+  for(size_t i = 0; i < rows.size(); i++)
+    for(const auto& [l, j] : lead) {
+      if(j == i)
+        continue;
+      auto it = rows[i].find(l);
+      if(it == rows[i].end())
+        continue;
+      int64_t c = it->second;
+      for(const auto& [gate, d] : rows[j]) {
+        auto at = rows[i].find(gate);
+        int64_t v = modq((at == rows[i].end() ? 0 : at->second) - c * d % q);
+        if(v)
+          rows[i][gate] = v;
+        else if(at != rows[i].end())
+          rows[i].erase(at);
+      }
+    }
+
+  for(size_t i = 0; i < rows.size(); i++) {
+    std::vector<int32_t> coeffs;
+    std::vector<Gate*> gates;
+    for(const auto& [gate, c] : rows[i]) {
+      gates.push_back(gate);
+      coeffs.push_back(static_cast<int32_t>(2 * c > q ? c - q : c));
+    }
+    guesses[i] = LinPolynomial(coeffs, gates, true);
+  }
+}
+
+// What the certificate can make of a combined guess g with leading
+// coefficient a. A reduction by g cites it with cofactor c/a, for the
+// coefficient c of the leading gate in the reduced polynomial
+// (LinPolynomial::reduce_by), so what matters is g/a: its coefficients are
+// small integers, or some are fractions with a small numerator and
+// denominator (see lpac.cpp's scale_to_integers), or some have no such form.
+enum class GuessForm { integral, fractional, none };
+
+static GuessForm
+guess_form(const LinPolynomial& g) {
+  if(g.multimod_terms.empty())
+    return GuessForm::none;
+  const CoeffVec& lead = g.multimod_terms.begin()->second;
+  CoeffVec inv;
+  for(size_t i = 0; i < moduli.size(); i++) {
+    if(lead.entries[i] == 0)
+      return GuessForm::none;
+    inv.entries[i] = static_cast<int32_t>(
+      nmod_inv(static_cast<ulong>(lead.entries[i]), moduli[i]));
+  }
+
+  const mpz_class small = mpz_class(1) << 64;
+  fmpz_t modulus, residue;
+  fmpz_init_set_ui(modulus, 1);
+  fmpz_init(residue);
+  for(int32_t prime : PRIMES)
+    fmpz_mul_ui(modulus, modulus, static_cast<ulong>(prime));
+  fmpq_t q;
+  fmpq_init(q);
+  GuessForm form = GuessForm::integral;
+  for(const auto& [gate, coeff] : g.multimod_terms) {
+    mpz_class c = (coeff * inv).to_mpz();
+    if(abs(c) < small)
+      continue;
+    fmpz_set_mpz(residue, c.get_mpz_t());
+    fmpz_mod(residue, residue, modulus);
+    if(!fmpq_reconstruct_fmpz(q, residue, modulus)) {
+      form = GuessForm::none;
+      break;
+    }
+    if(!fmpz_is_one(fmpq_denref(q)))
+      form = GuessForm::fractional;
+  }
+  fmpq_clear(q);
+  fmpz_clear(residue);
+  fmpz_clear(modulus);
+  return form;
+}
+
+// The guesses of all primes with the same leading gate, one coefficient
+// vector per prime in the order of the primes.
+static LinPolynomial
+combine_group(const std::vector<LinPolynomial>& polies) {
+  LinPolynomial p;
+  for(int i = 0; i < (int)polies.size(); i++)
+    for(auto& term : polies[i].get_terms())
+      p.add_term(term.first, term.second, i);
+  return p;
+}
+
 std::vector<LinPolynomial>
 combine_multimod_polies(
   std::vector<std::vector<LinPolynomial>>& modular_guesses) {
@@ -282,15 +424,50 @@ combine_multimod_polies(
   out.clear();
   out.reserve(poly_map.size());
 
+  // When certifying, a combination whose reductions can cite it with
+  // cofactors that are no integers (see guess_form) is replaced by the
+  // combination of the reduced guesses (reduce_guesses) if that has none,
+  // built the first time one is needed. Only then: the reduced form can be
+  // much denser than the sparsified guesses, and so its refutation larger --
+  // reducing every guess made the LRAT proofs of sp-ba-cl 15 times larger.
+  // In sp-os-cn, the reduction by 5 (S1 - 1) + 3 (S2 - 1) cited it with
+  // cofactor 2^102/5, which made a step fail; its reduced form is S1 - 1.
+  //
+  // A combination with fractions whose reduced form has fractions too stays
+  // as it is: its cofactors are integers where the leading coefficient
+  // divides them, as for the (7,3) counters of sp-cn-bc. One that is no
+  // small rational relation at all is dropped, unless its reduced form is.
+  std::unordered_map<Gate*, std::vector<LinPolynomial>> reduced_map;
+  bool reduced = false;
+
   for(auto& [lm, polies] : poly_map) {
-    LinPolynomial p;
-    for(int i = 0; i < (int)polies.size(); i++) {
-      auto poly = polies[i];
-      for(auto& term : poly.get_terms())
-        p.add_term(term.first, term.second, i);
+    LinPolynomial p = combine_group(polies);
+    if(!p.multimod_terms.begin()->second.is_nonzero())
+      continue;
+    GuessForm form = certify ? guess_form(p) : GuessForm::integral;
+    if(form != GuessForm::integral) {
+      if(!reduced) {
+        reduced = true;
+        for(size_t i = 0; i < modular_guesses.size(); i++) {
+          std::vector<LinPolynomial> guesses_p = modular_guesses[i];
+          reduce_guesses(guesses_p, PRIMES[i]);
+          for(auto& g : guesses_p)
+            reduced_map[g.get_leading_term().first].push_back(g);
+        }
+      }
+      LinPolynomial r = combine_group(reduced_map[lm]);
+      bool nonzero = !r.multimod_terms.empty()
+                     && r.multimod_terms.begin()->second.is_nonzero();
+      GuessForm reduced_form = nonzero ? guess_form(r) : GuessForm::none;
+      if(reduced_form == GuessForm::integral
+         || (form == GuessForm::none && reduced_form == GuessForm::fractional))
+        p = std::move(r);
+      else if(form == GuessForm::none) {
+        lpac_note_inconsistent_guess();
+        continue;
+      }
     }
-    if(p.multimod_terms.begin()->second.is_nonzero())
-      out.push_back(p);
+    out.push_back(p);
   }
 
   return out;
@@ -513,10 +690,13 @@ get_guesses_and_prove(Gate* leading,
 /*-------------------------------------------------------------------------*/
 bool
 reduce_by_correct_guesses(LinPolynomial& tmp,
-                          std::vector<LinPolynomial>& correct) {
+                          std::vector<LinPolynomial>& correct,
+                          Subcircuit& sc) {
 
   for(auto& g : correct) {
     auto lm = g.get_leading_term().first;
+    if(certify && g.get_idx() < 0)
+      g.set_idx(lpac_axiom_for_guess(lm, g, sc));
     if(tmp.get_leading_term().first->get_level() != lm->get_level()) {
       if(!lm->get_gatepoly()) {
         lm->set_gatepoly(g);
@@ -529,10 +709,10 @@ reduce_by_correct_guesses(LinPolynomial& tmp,
       g.print_multimod();
     }
 
-   
 
 
-    
+
+
     tmp.reduce_by(g);
 
     if(tmp.get_size() == 0)
@@ -684,8 +864,27 @@ try_nonlinear_rewriting(LinPolynomial& tmp) {
   // polynomial is zero
   while(!poly_tmp.is_zero()) {
 
-    if(poly_tmp.check_leading_coeff())
+    if(certify) {
+      const Monomial dropped_lead = poly_tmp.get_lm();
+      auto k = poly_tmp.check_leading_coeff();
+      if(k) {
+        // The dropped term is (k*2^NN)*dropped_lead. Axiom 1's content is
+        // the constant 2^NN, so a cofactor of k at monomial dropped_lead
+        // reproduces exactly the dropped term when multiplied against it;
+        // the accumulator grows by that same term (see lpac.hpp's header
+        // comment for why "grows toward the target" rather than
+        // "subtracts", mirroring what poly_tmp just did).
+        CoeffVec k_coeff;
+        k_coeff.set_constant(*k);
+        Polynomial cofactor;
+        cofactor.multimod_terms[dropped_lead] = k_coeff;
+        lpac_accumulate(lpac_modulus_axiom_idx(), lpac_modulus_axiom_content(),
+                        &cofactor);
+        continue;
+      }
+    } else if(poly_tmp.check_leading_coeff()) {
       continue;
+    }
 
     // Get the leading monomial
     const auto& leading_term = poly_tmp.get_lm();
@@ -731,6 +930,11 @@ try_nonlinear_rewriting(LinPolynomial& tmp) {
       // Use stored gate polynomial if available
       Polynomial translated
         = Polynomial::from_linpoly(*(leading_var->get_gatepoly()));
+      // from_linpoly builds a fresh Polynomial and does not carry the
+      // source LinPolynomial's idx along -- propagate it explicitly so a
+      // certified reduce_by_multimod against this reducer cites the right
+      // premise.
+      translated.set_idx(leading_var->get_gatepoly()->get_idx());
 
       gate_poly = translated;
     }
@@ -746,6 +950,8 @@ try_nonlinear_rewriting(LinPolynomial& tmp) {
 
     if(gate_poly.is_zero()) {
       gate_poly = Polynomial::get_gate_poly(leading_var);
+      if(certify)
+        gate_poly.set_idx(lpac_axiom_for_gate(leading_var));
     }
 
     if(gate_poly.get_size() == 1) {
@@ -852,13 +1058,31 @@ guess_and_prove(LinPolynomial& poly, int sc_depth_init) {
   while(tmp.get_size() > 0) {
     tmp.multimod = true;
 
-    // Check if leading coeff is multiple 
+    // Check if leading coeff is multiple
     auto lin_start = std::chrono::high_resolution_clock::now();
-    bool leading_coeff_large = tmp.check_leading_coeff();
+    Gate* dropped_gate = certify ? tmp.get_leading_term().first : nullptr;
+    auto leading_coeff_k = tmp.check_leading_coeff();
     auto lin_end = std::chrono::high_resolution_clock::now();
     lin_time
       += std::chrono::duration<double>(lin_end - lin_start).count();
-    if(leading_coeff_large) continue;
+    if(leading_coeff_k) {
+      if(certify) {
+        // Same construction as the nonlinear case (see try_nonlinear_
+        // rewriting): the dropped term is (k*2^NN)*dropped_gate, and a
+        // cofactor of k at that one-variable monomial, times axiom 1
+        // (content 2^NN), reproduces it exactly.
+        CoeffVec k_coeff;
+        k_coeff.set_constant(*leading_coeff_k);
+        Polynomial cofactor;
+        Monomial dropped_mono(
+          dropped_gate ? std::vector<Gate*>{ dropped_gate }
+                       : std::vector<Gate*>{});
+        cofactor.multimod_terms[dropped_mono] = k_coeff;
+        lpac_accumulate(lpac_modulus_axiom_idx(), lpac_modulus_axiom_content(),
+                        &cofactor);
+      }
+      continue;
+    }
 
   
     
@@ -943,7 +1167,7 @@ guess_and_prove(LinPolynomial& poly, int sc_depth_init) {
     // Phase 5: reduce polynomial
    
     lin_start = std::chrono::high_resolution_clock::now();
-    bool reduced_guesses = reduce_by_correct_guesses(tmp, correct_guesses);
+    bool reduced_guesses = reduce_by_correct_guesses(tmp, correct_guesses, sc);
     lin_end = std::chrono::high_resolution_clock::now();
     lin_time
       += std::chrono::duration<double>(lin_end - lin_start).count();

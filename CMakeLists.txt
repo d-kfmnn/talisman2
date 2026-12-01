@@ -40,6 +40,23 @@ endif()
 # Executable
 add_executable(talisman ${SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
 
+# Phase B (LRAT certification) test executable: links the same sources minus
+# talisman.cpp's main(), plus its own small main. Kept as a fully separate
+# executable (rather than an object-library refactor of `talisman` itself)
+# so the existing main target's build is untouched and this stays low-risk.
+file(GLOB_RECURSE LIB_SRC_FILES CONFIGURE_DEPENDS src/*.cpp)
+list(REMOVE_ITEM LIB_SRC_FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/cadical_tester.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/talisman.cpp"
+)
+add_executable(certify_sat_test tests/certify_sat_test.cpp ${LIB_SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
+target_include_directories(certify_sat_test PRIVATE src)
+
+# Phase C, C1: whole-circuit AIG/operand/partial-product serialization smoke
+# test -- same low-risk separate-executable pattern as certify_sat_test.
+add_executable(lean_aig_test tests/lean_aig_test.cpp ${LIB_SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
+target_include_directories(lean_aig_test PRIVATE src)
+
 # ---- Find GMP and GMPXX manually ----
 find_library(GMP_LIBRARY NAMES gmp PATHS ${CMAKE_LIBRARY_PATH})
 find_path(GMP_INCLUDE_DIR NAMES gmp.h PATHS ${CMAKE_INCLUDE_PATH})
@@ -163,4 +180,44 @@ target_link_libraries(talisman
 # Apply sanitizer link flags
 if(SANITIZE)
   target_link_options(talisman PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()
+
+# ---- certify_sat_test: mirror talisman's include/link setup ----
+target_include_directories(certify_sat_test PRIVATE ${GMP_INCLUDE_DIR} ${GMPXX_INCLUDE_DIR})
+target_include_directories(certify_sat_test PRIVATE ${FLINT_INCLUDE_DIRS})
+target_include_directories(certify_sat_test PRIVATE ${CADICAL_INCLUDE_DIR})
+target_include_directories(certify_sat_test PRIVATE includes/pblib)
+target_include_directories(certify_sat_test PRIVATE ${CMSGEN_INCLUDE_DIRS})
+target_link_libraries(certify_sat_test PRIVATE
+  pthread
+  m
+  cmsgen
+  Flint::Flint
+  ${GMPXX_LIBRARY}
+  ${GMP_LIBRARY}
+  ${CADICAL_LIBRARY}
+  PBlib::pblib
+)
+if(SANITIZE)
+  target_link_options(certify_sat_test PRIVATE -fsanitize=address -fsanitize=undefined)
+endif()
+
+# ---- lean_aig_test: mirror talisman's include/link setup ----
+target_include_directories(lean_aig_test PRIVATE ${GMP_INCLUDE_DIR} ${GMPXX_INCLUDE_DIR})
+target_include_directories(lean_aig_test PRIVATE ${FLINT_INCLUDE_DIRS})
+target_include_directories(lean_aig_test PRIVATE ${CADICAL_INCLUDE_DIR})
+target_include_directories(lean_aig_test PRIVATE includes/pblib)
+target_include_directories(lean_aig_test PRIVATE ${CMSGEN_INCLUDE_DIRS})
+target_link_libraries(lean_aig_test PRIVATE
+  pthread
+  m
+  cmsgen
+  Flint::Flint
+  ${GMPXX_LIBRARY}
+  ${GMP_LIBRARY}
+  ${CADICAL_LIBRARY}
+  PBlib::pblib
+)
+if(SANITIZE)
+  target_link_options(lean_aig_test PRIVATE -fsanitize=address -fsanitize=undefined)
 endif()

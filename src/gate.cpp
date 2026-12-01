@@ -13,6 +13,7 @@
 #include "int_polynomial.hpp"
 #include "linpoly_cache.hpp"
 #include "linpolynomial.hpp"
+#include "lpac.hpp"
 #include "polynomial.hpp"
 #include "subcircuit.hpp"
 #include "thread_pool.hpp"
@@ -1816,6 +1817,9 @@ decompose_all_gate_polynomials(Gate* border) {
 
           // Also convert to multimod for compatibility with other code paths
           Polynomial multimod_result = new_parent_poly.to_multimod();
+          if(certify
+             && lpac_step_for_decomposed(parent, n, multimod_result) < 0)
+            lpac_axiom_for_decomposed(parent, multimod_result);
 
           parent->set_gatepoly_nonlinear(multimod_result);
 

@@ -36,6 +36,23 @@ static const char* USAGE
     "SAT "
     "checks)\n"
     "  --uniform-sampling <0|1> Disable uniform sampling (default 1)\n"
+    "  --certify <file>        Write an LPAC certificate (Reflect.lean\n"
+    "                          checkCert format) to <file> on success, with\n"
+    "                          a manifest header that LRAT-certifies every\n"
+    "                          SAT-guess-derived axiom (an independent\n"
+    "                          re-solve, traced and Lean-checkable), tagging\n"
+    "                          it unverified with a reason only on the\n"
+    "                          rare internal failure of that re-check.\n"
+    "                          Incompatible with --trust-abc.\n"
+    "  --certify-lean <file>   Write a self-contained Lean 4 file to <file>\n"
+    "                          on success: the whole circuit, every axiom's\n"
+    "                          data, and a theorem (closed by native_decide)\n"
+    "                          that the circuit multiplies. Refuses (and\n"
+    "                          writes nothing) if any axiom this run\n"
+    "                          produced -- a multi-level decomposition\n"
+    "                          axiom, or a GUESS axiom that failed its own\n"
+    "                          certification -- isn't Lean-checkable.\n"
+    "                          Incompatible with --trust-abc.\n"
     "\n"
     "Examples:\n"
     "  talisman input.aig -mult-spec\n"
@@ -57,7 +74,10 @@ static const char* USAGE
 #include "linear_algebra.hpp"
 #include "linpoly_cache.hpp"
 #include "linpolynomial.hpp"
+#include "lean.hpp"
+#include "lpac.hpp"
 #include "parser.hpp"
+#include "polynomial.hpp"
 #include "signal_statistics.hpp"
 #include "specpoly.hpp"
 #include "subcircuit.hpp"
@@ -71,6 +91,12 @@ const char* input_file = nullptr;
 const char* spec_file = nullptr;
 // If true, trust ABC-produced linear polynomial cache and skip SAT checks
 bool trust_abc = false;
+// Path to write an LPAC certificate to (--certify), or nullptr if not
+// requested.
+const char* certify_file = nullptr;
+// Path to write a whole-circuit Phase C `.lean` file to (--certify-lean),
+// or nullptr if not requested.
+const char* certify_lean_file = nullptr;
 /*------------------------------------------------------------------------*/
 // ERROR CODES:
 
@@ -79,6 +105,9 @@ static int err_spec_sel = 101;    // mode has already been selected/not selected
 static int err_ukwn_option = 102; // unknown option given
 static int err_no_spec_file = 103;// no spec file provided
 static int err_too_many_arguments = 104;// too many arguments given
+static int err_certify_trust_abc = 105; // --certify with --trust-abc
+static int err_certify_open = 106;      // could not open --certify's output file
+static int err_certify_lean_unsupported = 107;// an axiom isn't Lean-checkable
 
 /*------------------------------------------------------------------------*/
 
@@ -166,6 +195,12 @@ parse_arguments(int argc, char** argv) {
       }
     } else if(arg == "--trust-abc") {
       trust_abc = true;
+    } else if(arg == "--certify" && i + 1 < argc) {
+      certify_file = argv[++i];
+      talisman::certify = true;
+    } else if(arg == "--certify-lean" && i + 1 < argc) {
+      certify_lean_file = argv[++i];
+      talisman::certify = true;
     } else if(arg == "--uniform-sampling") {
       if(i + 1 < argc && is_number(argv[i + 1])) {
         int v = parse_non_negative_int("--uniform-sampling", argv[++i]);
@@ -188,6 +223,10 @@ parse_arguments(int argc, char** argv) {
     die(err_no_file, "no input file given (try '-h')");
   if(spec_type == SpecType::File && !spec_file)
     die(err_no_spec_file, "no spec file provided (try '-h')");
+  if((certify_file || certify_lean_file) && trust_abc)
+    die(err_certify_trust_abc,
+        "--certify/--certify-lean is incompatible with --trust-abc: nothing "
+        "proved under --trust-abc can be certified (try '-h')");
 
   mult_spec = (spec_type == SpecType::Mult);
   miter_spec = (spec_type == SpecType::Miter);
@@ -246,6 +285,8 @@ main(int argc, char** argv) {
 
   SignalGuard sg;
   parse_aig(input_file);
+  if(certify_lean_file)
+    talisman_lean_capture_input_file(input_file);
 
   init_gates(mult_spec ? NN * NN / 4 : 0);
   print_hline();
@@ -280,6 +321,8 @@ main(int argc, char** argv) {
 
   CoeffVec::set_moduli();
   init_two_pow_NN_imgs();
+  if(talisman::certify)
+    lpac_init();
 
   msg("Primes: %s", talisman::primes == 0 ? "structured" : "random");
   msg("Worker threads: %zu", talisman::pool->get_thread_count());
@@ -366,7 +409,18 @@ main(int argc, char** argv) {
   auto abc_end = std::chrono::high_resolution_clock::now();
   abc_time = std::chrono::duration<double>(abc_end - abc_start).count();
 
-  LinPolynomial spec_poly = gen_mult_spec_poly();
+  std::vector<unsigned> pp_lits;// only meaningful for -mult-spec; harmless
+                                 // (empty) otherwise, matching
+                                 // gen_mult_spec_poly's own existing scope
+  LinPolynomial spec_poly = gen_mult_spec_poly(&pp_lits);
+  // gen_mult_spec_poly builds real multimod_terms via add_term(Gate*,
+  // CoeffVec&), which -- like the rest of the codebase's convention, see
+  // guess_and_prove()'s own `tmp.multimod = true` right after copying --
+  // leaves `multimod` false and `terms` holding a 42 sentinel rather than
+  // the real coefficients. Certification reads spec_poly directly (as the
+  // certificate's target), so it needs the flag set explicitly here too.
+  if(talisman::certify)
+    spec_poly.multimod = true;
 
   bool result = guess_and_prove(spec_poly, subcircuit_depth);
 
@@ -374,6 +428,38 @@ main(int argc, char** argv) {
     msg("Guess and Prove failed.");
   } else {
     msg("Guess and Prove succeeded.");
+    if(certify_file || certify_lean_file) {
+      Polynomial target = Polynomial::from_linpoly(spec_poly);
+
+      // --certify-lean reads lpac.cpp's buffered state (gate-axiom table,
+      // GUESS records, the numeric certificate) directly; it must run
+      // before --certify's lpac_flush() resets that same state.
+      if(certify_lean_file) {
+        std::string lean_reason;
+        if(!lpac_all_axioms_lean_checkable(&lean_reason))
+          die(err_certify_lean_unsupported,
+              "cannot write a Lean certificate: %s",
+              lean_reason.c_str());
+
+        FILE* lean_out = fopen(certify_lean_file, "w");
+        if(!lean_out)
+          die(err_certify_open,
+              "could not open '%s' for writing",
+              certify_lean_file);
+        talisman_lean_write_file(lean_out, pp_lits, target);
+        fclose(lean_out);
+        msg("Lean certificate written to %s", certify_lean_file);
+      }
+
+      if(certify_file) {
+        FILE* cert_out = fopen(certify_file, "w");
+        if(!cert_out)
+          die(err_certify_open, "could not open '%s' for writing", certify_file);
+        lpac_flush(cert_out, target);
+        fclose(cert_out);
+        msg("Certificate written to %s", certify_file);
+      }
+    }
   }
 
   // linpoly_cache_clear();

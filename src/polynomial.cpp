@@ -2,6 +2,7 @@
 
 #include "polynomial.hpp"
 #include "gate.hpp"
+#include "lpac.hpp"
 #include "signal_statistics.hpp"
 
 #include <unordered_map>
@@ -251,20 +252,24 @@ Polynomial::print_multimod() const {
 }
 
 /*-------------------------------------------------------------------------------*/
-bool
+std::optional<int>
 Polynomial::check_leading_coeff() {
   extern std::vector<CoeffVec> two_pow_NN_imgs;
 
   auto lc = multimod_terms.begin()->second;
 
-  if(std::any_of(two_pow_NN_imgs.begin(),
-                 two_pow_NN_imgs.end(),
-                 [&lc](const CoeffVec& v) { return lc == v; })) {
-
-    multimod_terms.erase(multimod_terms.begin());
-    return true;
+  for(size_t i = 0; i < two_pow_NN_imgs.size(); i++) {
+    if(lc == two_pow_NN_imgs[i]) {
+      // two_pow_NN_imgs is laid out in (k, -k) pairs for k = 1, 2, ...:
+      // index 0 = +2^NN, 1 = -2^NN, 2 = +2*2^NN, 3 = -2*2^NN, ...
+      int k = static_cast<int>(i / 2) + 1;
+      if(i % 2 == 1)
+        k = -k;
+      multimod_terms.erase(multimod_terms.begin());
+      return k;
+    }
   }
-  return false;
+  return std::nullopt;
 }
 
 /*-------------------------------------------------------------------------------*/
@@ -552,6 +557,16 @@ Polynomial::reduce_by_multimod(const Polynomial& p2) {
     return;
   }
 
+  // Certificate: the combined cofactor is Sum_i (multiplier_i * remainder_i)
+  // -- one term per reducible leading term of `this`, keyed by remainder
+  // monomial so repeated remainders accumulate naturally. Built alongside
+  // the existing loop below rather than by re-deriving it, so the emitted
+  // cofactor is exactly what was computed, not a parallel recomputation.
+  Polynomial combined_cofactor;
+  const int p2_idx = certify ? p2.get_idx() : -1;
+  if(certify && p2_idx < 0)
+    die(1, "reduce_by_multimod: certifying but reducer has no LPAC index");
+
   if(do_verbose) {
     std::cout << "\n=== reduce_by_multimod START ===" << std::endl;
     std::cout << "Reducing (multimod): " << this->to_string() << std::endl;
@@ -580,6 +595,22 @@ Polynomial::reduce_by_multimod(const Polynomial& p2) {
 
     CoeffVec multiplier = my_coeff.negdiv(other_coeff);
 
+    if(certify) {
+      // this_after = this_before + multiplier*remainder*p2 (addmul_term
+      // below); the accumulator must grow by what tmp loses, i.e.
+      // -multiplier*remainder*p2, not multiplier*remainder*p2 -- see the
+      // matching comment in LinPolynomial::reduce_by.
+      CoeffVec neg_multiplier = multiplier.negate();
+      auto it = combined_cofactor.multimod_terms.find(remainder);
+      if(it == combined_cofactor.multimod_terms.end())
+        combined_cofactor.multimod_terms.emplace(remainder, neg_multiplier);
+      else {
+        it->second.add_inplace(neg_multiplier);
+        if(it->second.is_zero())
+          combined_cofactor.multimod_terms.erase(it);
+      }
+    }
+
     if(do_verbose) {
       std::cout << "Reducing term:       ";
       my_coeff.print();
@@ -595,6 +626,9 @@ Polynomial::reduce_by_multimod(const Polynomial& p2) {
       addmul_term(p2_mono, remainder, multiplier, p2_coeff);
     }
   }
+
+  if(certify && !combined_cofactor.multimod_terms.empty())
+    lpac_accumulate(p2_idx, p2, &combined_cofactor);
 
   // Drop any terms whose coefficients equal 2^NN across all primes
   // check_coeffs(true);
