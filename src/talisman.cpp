@@ -6,7 +6,7 @@
   Copyright(C) 2025 TalisMan-Developers
 */
 /*------------------------------------------------------------------------*/
-#define VERSION "2.0"
+#define VERSION "2.1"
 /*------------------------------------------------------------------------*/
 // / Manual of TalisMan, will be printed with command line '-h'
 static const char* USAGE
