@@ -15,6 +15,9 @@
 #include "thread_pool.hpp"
 
 #include <cadical.hpp>
+#include <memory>
+
+#include "cadical_lock.hpp"
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -72,7 +75,8 @@ check_constant_columns_sat(Subcircuit& sc,
     int var = (int)g->get_var() >> 1;
     int want_lit = base ? -var : var;
 
-    CaDiCaL::Solver solver;
+    std::unique_ptr<CaDiCaL::Solver> solver_ptr(new_cadical_solver());
+    CaDiCaL::Solver& solver = *solver_ptr;
     for(auto& gate : sc.nodes) {
       const std::vector<int> cnf = gate->get_cnf_encoding();
       for(int lit : cnf)

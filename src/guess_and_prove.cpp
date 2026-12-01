@@ -10,6 +10,8 @@
 #include "guess_and_prove.hpp"
 
 #include <cadical.hpp>
+
+#include "cadical_lock.hpp"
 #include <iostream>
 #include <queue>
 #include <unordered_set>
@@ -213,7 +215,7 @@ prove_and_repair_guesses(Subcircuit& sc,
 
     auto prove_start = std::chrono::high_resolution_clock::now();
 
-    CaDiCaL::Solver* solver = new CaDiCaL::Solver;
+    CaDiCaL::Solver* solver = new_cadical_solver();
     int32_t fresh_var = encode_subcircuit(sc, solver);
     wrong = false;
 

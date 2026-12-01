@@ -10,8 +10,11 @@
 
 #include <algorithm>
 #include <cadical.hpp>
+
+#include "cadical_lock.hpp"
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <gmpxx.h>
 #include <sstream>
 
@@ -533,8 +536,22 @@ certify_guess_axiom(Subcircuit& sc,
   std::string cnf_dimacs = slurp(cnf);
   rewind(cnf);
 
-  CaDiCaL::Solver solver;
-  solver.set("quiet", 1);
+  // Constructed and configured while holding cadical_mutex: these
+  // certifications run in parallel, and without the lock CaDiCaL <= 3.0.x
+  // built with GCC 15 sometimes dropped "lrat" and wrote a DRAT proof (see
+  // cadical_lock.hpp). Checking the options makes such a failure explicit.
+  std::unique_ptr<CaDiCaL::Solver> solver_ptr;
+  {
+    std::lock_guard<std::mutex> lock(cadical_mutex);
+    solver_ptr = std::make_unique<CaDiCaL::Solver>();
+    solver_ptr->set("quiet", 1);
+    solver_ptr->set("lrat", 1);
+    solver_ptr->set("binary", 0);
+    if(solver_ptr->get("lrat") != 1 || solver_ptr->get("binary") != 0)
+      die(err_certify_lrat,
+          "certify_sat: CaDiCaL did not enable textual LRAT proofs");
+  }
+  CaDiCaL::Solver& solver = *solver_ptr;
 
   FILE* proof = tmpfile();
   if(!proof) {
@@ -542,8 +559,6 @@ certify_guess_axiom(Subcircuit& sc,
     die(err_certify_tmpfile,
         "certify_sat: cannot open a temporary file for the LRAT proof");
   }
-  solver.set("lrat", 1);
-  solver.set("binary", 0);
   solver.trace_proof(proof, "<lrat>");
 
   int vars_read = 0;

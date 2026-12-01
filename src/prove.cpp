@@ -13,6 +13,8 @@
 #include <atomic>
 #include <bit>
 #include <cadical.hpp>
+
+#include "cadical_lock.hpp"
 #include <unordered_map>
 
 #include "linpoly_cache.hpp"
@@ -349,7 +351,7 @@ check_linpoly_cache(int sc_depth, int prime, std::vector<int> factors) {
       r.sc = sc;
 
       // Create solver and encode
-      CaDiCaL::Solver* solver = new CaDiCaL::Solver;
+      CaDiCaL::Solver* solver = new_cadical_solver();
       int32_t fresh_var = encode_subcircuit(sc, solver);
 
       // Local repair samples (not used but required by API)
