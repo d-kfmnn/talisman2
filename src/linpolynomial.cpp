@@ -586,7 +586,7 @@ LinPolynomial::reduce_by(const LinPolynomial& other) {
 
   if(certify) {
     if(other.get_idx() < 0)
-      die(1, "LinPolynomial::reduce_by: certifying but reducer has no LPAC index");
+      die(117, "LinPolynomial::reduce_by: certifying but reducer has no LPAC index");
     Polynomial other_poly = Polynomial::from_linpoly(other);
     // this_after = this_before + multiplier*other (addmul_term below), i.e.
     // this_after = this_before - (-multiplier)*other -- the accumulator

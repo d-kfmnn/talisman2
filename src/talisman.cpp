@@ -43,7 +43,7 @@ static const char* USAGE
     "                          re-solve, traced and Lean-checkable), tagging\n"
     "                          it unverified with a reason only on the\n"
     "                          rare internal failure of that re-check.\n"
-    "                          Incompatible with --trust-abc.\n"
+    "                          Needs -mult-spec, incompatible with --trust-abc.\n"
     "  --certify-lean <file>   Write a self-contained Lean 4 file to <file>\n"
     "                          on success: the whole circuit, every axiom's\n"
     "                          data, and a theorem (closed by native_decide)\n"
@@ -52,12 +52,14 @@ static const char* USAGE
     "                          produced -- a multi-level decomposition\n"
     "                          axiom, or a GUESS axiom that failed its own\n"
     "                          certification -- isn't Lean-checkable.\n"
-    "                          Incompatible with --trust-abc.\n"
+    "                          Check it with the Lean library in lean/.\n"
+    "                          Needs -mult-spec, incompatible with --trust-abc.\n"
     "\n"
     "Examples:\n"
     "  talisman input.aig -mult-spec\n"
     "  talisman input.aig spec.txt\n"
     "  talisman input.aig -mult-spec --trust-abc\n"
+    "  talisman input.aig -mult-spec --certify-lean input.lean\n"
     "";
 /*------------------------------------------------------------------------*/
 #include <algorithm>// for strcmp
@@ -108,6 +110,7 @@ static int err_too_many_arguments = 104;// too many arguments given
 static int err_certify_trust_abc = 105; // --certify with --trust-abc
 static int err_certify_open = 106;      // could not open --certify's output file
 static int err_certify_lean_unsupported = 107;// an axiom isn't Lean-checkable
+static int err_certify_spec = 108;     // --certify(-lean) without -mult-spec
 
 /*------------------------------------------------------------------------*/
 
@@ -230,6 +233,10 @@ parse_arguments(int argc, char** argv) {
 
   mult_spec = (spec_type == SpecType::Mult);
   miter_spec = (spec_type == SpecType::Miter);
+  // The certificate states that the circuit multiplies.
+  if((certify_file || certify_lean_file) && !mult_spec)
+    die(err_certify_spec,
+        "--certify/--certify-lean needs -mult-spec (try '-h')");
 }
 /*------------------------------------------------------------------------*/
 static void

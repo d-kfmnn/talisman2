@@ -40,21 +40,19 @@ endif()
 # Executable
 add_executable(talisman ${SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
 
-# Phase B (LRAT certification) test executable: links the same sources minus
-# talisman.cpp's main(), plus its own small main. Kept as a fully separate
-# executable (rather than an object-library refactor of `talisman` itself)
-# so the existing main target's build is untouched and this stays low-risk.
+# Smoke tests for the certification (tests/*.cpp): the same sources without
+# talisman.cpp's main(), plus their own main. They compile every source
+# again, so they are not part of the default build; build them with
+#   cmake --build build --target certify_sat_test lean_aig_test
 file(GLOB_RECURSE LIB_SRC_FILES CONFIGURE_DEPENDS src/*.cpp)
 list(REMOVE_ITEM LIB_SRC_FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/src/cadical_tester.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/talisman.cpp"
 )
-add_executable(certify_sat_test tests/certify_sat_test.cpp ${LIB_SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
+add_executable(certify_sat_test EXCLUDE_FROM_ALL tests/certify_sat_test.cpp ${LIB_SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
 target_include_directories(certify_sat_test PRIVATE src)
 
-# Phase C, C1: whole-circuit AIG/operand/partial-product serialization smoke
-# test -- same low-risk separate-executable pattern as certify_sat_test.
-add_executable(lean_aig_test tests/lean_aig_test.cpp ${LIB_SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
+add_executable(lean_aig_test EXCLUDE_FROM_ALL tests/lean_aig_test.cpp ${LIB_SRC_FILES} $<TARGET_OBJECTS:aiger_obj>)
 target_include_directories(lean_aig_test PRIVATE src)
 
 # ---- Find GMP and GMPXX manually ----

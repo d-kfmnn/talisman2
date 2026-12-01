@@ -565,7 +565,7 @@ Polynomial::reduce_by_multimod(const Polynomial& p2) {
   Polynomial combined_cofactor;
   const int p2_idx = certify ? p2.get_idx() : -1;
   if(certify && p2_idx < 0)
-    die(1, "reduce_by_multimod: certifying but reducer has no LPAC index");
+    die(117, "reduce_by_multimod: certifying but reducer has no LPAC index");
 
   if(do_verbose) {
     std::cout << "\n=== reduce_by_multimod START ===" << std::endl;

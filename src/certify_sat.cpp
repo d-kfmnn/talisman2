@@ -23,8 +23,9 @@ namespace talisman {
 
 namespace {
 
-// ERROR CODES (this file's own block; see prove.cpp/talisman.cpp for the
-// rest of the codebase's numbering, which tops out at 106 as of Phase A):
+// ERROR CODES (this file's own block; the command-line codes are 100-108 in
+// talisman.cpp, lean.cpp has 114 and 115, and the "no LPAC index" checks in
+// polynomial.cpp and linpolynomial.cpp have 117):
 constexpr int err_certify_tmpfile = 110;// couldn't open a temp file
 constexpr int err_certify_dimacs = 111; // CaDiCaL rejected the reread cnf
 constexpr int err_certify_unsound = 112;// re-solve found a counterexample
