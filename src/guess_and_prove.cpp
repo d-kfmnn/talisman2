@@ -19,6 +19,8 @@
 #include <sstream>
 #include <limits>
 
+#include <gmpxx.h>// before FLINT, see coeff_vec.hpp
+
 #include <flint/fmpq.h>
 
 #include "linpoly_cache.hpp"

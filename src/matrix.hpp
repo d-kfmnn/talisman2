@@ -13,12 +13,13 @@
 #include <string.h>
 #include <vector>
 
+// gmp.h first, see coeff_vec.hpp
+#include "gmp.h"
+#include "gmpxx.h"
+
 #include <flint/fmpq.h>
 #include <flint/fmpq_mat.h>
 #include <flint/fmpz.h>
-
-#include "gmp.h"
-#include "gmpxx.h"
 
 /*------------------------------------------------------------------------*/
 

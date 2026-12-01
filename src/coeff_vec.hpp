@@ -12,9 +12,12 @@
 #include <iostream>
 #include <vector>
 
+// gmpxx.h (and so gmp.h) first: FLINT >= 3.4 declares fmpz_get_mpz and
+// the other mpz_t functions only if gmp.h was included before its headers.
+#include <gmpxx.h>
+
 #include <flint/fmpz.h>
 #include <flint/fmpz_vec.h>
-#include <gmpxx.h>
 #include <nmod.h>
 
 namespace talisman {
