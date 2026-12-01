@@ -155,6 +155,7 @@ gen_output_poly(Gate* g) {
     }
     return lp;
   }
+  return lp;// not an output buffer: empty, which the caller rejects
 }
 
 /*-------------------------------------------------------------------------*/
